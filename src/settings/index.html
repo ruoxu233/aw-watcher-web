@@ -9,33 +9,15 @@
   <body>
     <form>
       <div>
-        <label for="browser">
-          <strong>Browser:</strong>
-        </label>
-
-        <select id="browser" name="browser">
-          <option value="chrome">Chrome</option>
-          <option value="firefox">Firefox</option>
-          <option value="safari">Safari</option>
-          <option value="opera">Opera</option>
-          <option value="brave">Brave</option>
-          <option value="edge">Edge</option>
-          <option value="arc">Arc</option>
-          <option value="vivaldi">Vivaldi</option>
-          <option value="orion">Orion</option>
-          <option value="yandex">Yandex</option>
-          <option value="zen">Zen</option>
-          <option value="floorp">Floorp</option>
-          <option value="other">Other...</option>
-        </select>
-
+        <label for="browser"><strong>Browser name:</strong></label>
         <input
-          type="text"
-          id="customBrowser"
-          name="customBrowser"
-          pattern="[a-z]*"
-          placeholder="Custom browser name"
+          id="browser"
+          name="browser"
+          required
+          autocomplete="off"
+          maxlength="64"
         />
+        <small>Give each active browser profile its own name.</small>
       </div>
 
       <div>
@@ -50,24 +32,6 @@
           pattern="[a-zA-Z0-9_.\-]*"
           required
         />
-      </div>
-
-      <div>
-        <label for="profileName">
-          <strong>Profile name:</strong>
-        </label>
-
-        <input
-          type="text"
-          id="profileName"
-          name="profileName"
-          placeholder="Optional, e.g. Work (to tell browser profiles apart)"
-          maxlength="64"
-        />
-        <small
-          >Added to events as <code>data.profile</code>. Leave blank for the
-          default profile.</small
-        >
       </div>
 
       <div>
@@ -88,8 +52,13 @@
       </div>
 
       <div>
-        <button type="submit">Save</button>
+        <label id="existing-label" hidden
+          >Existing source
+          <select id="existing"></select>
+        </label>
+        <button type="submit" disabled>Save</button>
       </div>
+      <p id="message" role="status"></p>
     </form>
 
     <script type="module" src="./main.ts"></script>

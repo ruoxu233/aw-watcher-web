@@ -2,13 +2,12 @@ import browser from 'webextension-polyfill'
 import { getTabGroup } from './helpers'
 import config from '../config'
 import { AWClient, IEvent } from 'aw-client'
-import { getBucketIds, sendHeartbeat } from './client'
+import { sendHeartbeat } from './client'
 import {
   getTrackingOptions,
   getPulse,
   setPulse,
   type PulseKey,
-  getProfileName,
 } from '../storage'
 import deepEqual from 'deep-equal'
 import * as punycode from 'punycode.js'
@@ -57,12 +56,6 @@ async function tabData(tab: HeartbeatTab, tabCount: number) {
     incognito,
     tabCount: tabCount,
   }
-  // Only set for users who named their profile, so the default case adds
-  // nothing to event size.
-  const profile = await getProfileName()
-  if (profile) data.profile = profile
-  // Likewise only set when the tab is in a Chromium tab group. Runs inside the
-  // heartbeat queue, so the lookup cannot reorder sends.
   const group = await getTabGroup(groupId)
   if (group) {
     data.tab_group = group.title
@@ -169,7 +162,8 @@ function record(
     if ((!sample && !focus) || !options.enabled) return
     const current = await getTrackingOptions()
     if (!current.enabled || options.lastPause !== current.lastPause) return
-    const buckets = await getBucketIds()
+    const buckets = options.source
+    if (!buckets || current.source?.tab !== buckets.tab) return
     if (focus) {
       await writePulse(
         aw,

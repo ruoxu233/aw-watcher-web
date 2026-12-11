@@ -35,7 +35,6 @@ export const state = {
   browserNameUserSelected: false,
 }
 export const getApiKey = async () => undefined
-export const getInstanceId = async () => 'test-installation'
 export const getHostname = async () => state.hostname
 export const getSyncStatus = async () => ({ ...state.syncStatus })
 export const setSyncStatus = (success) => {

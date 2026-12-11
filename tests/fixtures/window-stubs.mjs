@@ -29,19 +29,10 @@ export default browser
 export const STUB_STORAGE = `
 export const state = {
   enabled: true,
-  profile: undefined,
-  browserName: 'chrome',
-  browserNameUserSelected: false,
 }
 export const getTrackingOptions = async () => ({
-  enabled: state.enabled, lastPause: state.lastPause ?? 0,
+  source: { tab: 'bucket', focus: 'focus-bucket' }, enabled: state.enabled, lastPause: state.lastPause ?? 0,
 })
-export const getProfileName = async () => state.profile
 export const getPulse = async key => state[key]
 export const setPulse = async (key, pulse) => { state[key] = pulse }
-export const getBrowserName = async () => state.browserName
-export const getBrowserNameUserSelected = async () => state.browserNameUserSelected
-export const setBrowserName = async (name) => {
-  state.browserName = name
-}
 `

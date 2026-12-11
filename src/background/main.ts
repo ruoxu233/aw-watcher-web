@@ -12,8 +12,9 @@ import { getClient, detectHostname, loadApiKey } from './client'
 import { getIsConsentRequired, installAction } from './consent'
 import {
   getConsentStatus,
-  getEnabled,
   getHostname,
+  getNamedSource,
+  getTrackingOptions,
   setBaseUrl,
   setConsentStatus,
   setEnabled,
@@ -57,6 +58,9 @@ browser.runtime.onInstalled.addListener(async ({ reason }) => {
     if (reason === 'install' || enabled !== false) {
       console.debug('Enabling the extension')
       await setEnabled(true)
+    }
+    if (reason === 'install' && !(await getNamedSource())) {
+      await browser.runtime.openOptionsPage()
     }
   } else {
     console.info('Consent is required...opening consent tab')
@@ -103,19 +107,18 @@ function monitorWhileEnabled(enabled: boolean) {
     focusTimer = setInterval(() => checkFocus(), 1000)
   }
 }
-void getEnabled().then(monitorWhileEnabled)
+void getTrackingOptions().then(({ enabled }) => monitorWhileEnabled(enabled))
 browser.windows.onCreated.addListener(reconcileFocus)
 browser.windows.onFocusChanged.addListener((windowId) => {
   reconcileFocus()
   focus.observed(windowId)
 })
-browser.storage.local.onChanged.addListener((changes) => {
-  if (!changes.enabled || changes.enabled.oldValue === changes.enabled.newValue)
-    return
-  monitorWhileEnabled(changes.enabled.newValue === true)
-  if (changes.enabled.newValue === true) {
-    void sendInitialHeartbeat(clientReady)
-  }
+browser.storage.local.onChanged.addListener(async (changes) => {
+  if (changes.apiKey) await loadApiKey(client)
+  if (!changes.enabled && !changes.namedSource) return
+  const { enabled } = await getTrackingOptions()
+  monitorWhileEnabled(enabled)
+  if (enabled) checkFocus(true)
 })
 
 clientReady

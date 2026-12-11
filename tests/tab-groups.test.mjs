@@ -20,7 +20,6 @@ const require = createRequire(import.meta.url)
 const STUB_CLIENT = `
 export const sent = []
 export const focusSent = []
-export const getBucketIds = async () => ({ tab: 'bucket', focus: 'focus-bucket' })
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
   const stream = bucketId === 'focus-bucket' ? focusSent : sent
   stream.push({ timestamp, data: structuredClone(data), pulsetime })
@@ -173,7 +172,6 @@ beforeEach(() => {
     browser.state.focused = true
     Object.assign(storage.state, {
         enabled: true,
-        profile: undefined,
         lastTabPulse: undefined,
         lastFocusPulse: undefined,
         lastPause: 0,

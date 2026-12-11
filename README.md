@@ -34,17 +34,16 @@ the ActivityWatch Query Explorer, and run **Query**. This returns the portions
 of tab events that overlap recorded focus. Periods without focus observations
 are omitted. Use the desktop AFK watcher as well when measuring time at the computer.
 
-The two bucket IDs use the same suffix, for example
-`aw-watcher-web-tab-work_<installation UUID>_<hostname>` and
-`aw-watcher-web-focus-work_<installation UUID>_<hostname>`. **Browser**
-can be a custom name such as `work`. **Profile name** optionally adds a label
-to tab events. Two installations can use identical labels and still have
-independent histories.
+Choose a **Browser name** in Settings to start recording. Each concurrently
+running profile on the same host should have its own name. For example,
+`work` on `laptop` writes tabs to `aw-watcher-web-work_laptop` and focus
+to `aw-watcher-web-focus-work_laptop`. The name is visible on the AW Timeline.
 
-Upgrading the focus prototype starts a new pair, reusing its local installation
-UUID. Existing buckets remain available under their original IDs. The old
-**Only track when browser is focused** setting no longer filters collection.
-The **Enabled** switch controls both streams.
+When changing profiles, stop the previous watcher, enter the same name and
+hostname and select **Continue existing history**. The settings page lists
+matching older UUID buckets separately. An existing tab history can gain a
+companion focus bucket. An upgrade from automatic naming requires confirmation
+before any new observations are sent. **Enabled** pauses or resumes both streams.
 
 ## Installation
 

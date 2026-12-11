@@ -41,6 +41,7 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
     const noopEvent = { addListener() {}, removeListener() {} }
     const browser = {
         runtime: {
+            async openOptionsPage() {},
             onInstalled: {
                 addListener: (listener) => listeners.push(listener),
             },

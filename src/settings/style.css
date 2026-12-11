@@ -12,7 +12,3 @@ form div {
 input:invalid {
   border-color: red;
 }
-
-#customBrowser {
-  display: none;
-}

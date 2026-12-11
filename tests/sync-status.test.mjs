@@ -139,10 +139,11 @@ test('a later success advances the sync time', async () => {
     assert.notEqual(status.date, first)
 })
 
-test('installation id survives reloads and a different installation gets its own id', async () => {
-    const first = await storage.getInstanceId()
-    assert.match(first, /^[0-9a-f-]{36}$/)
-    assert.equal(await storage.getInstanceId(), first)
-    delete stub.store.focusInstanceId
-    assert.notEqual(await storage.getInstanceId(), first)
+test('capture requires a confirmed source even with legacy enabled, name and UUID', async () => {
+    Object.assign(stub.store, { enabled: true, browserName: 'chrome', browserNameUserSelected: true, focusInstanceId: 'old' })
+    assert.equal((await storage.getTrackingOptions()).enabled, false)
+    const source = { name: 'work', hostname: 'pc', tab: 'aw-watcher-web-work_pc', focus: 'aw-watcher-web-focus-work_pc' }
+    await storage.saveNamedSource(source, '')
+    assert.deepEqual((await storage.getTrackingOptions()).source, source)
+    assert.equal((await storage.getTrackingOptions()).enabled, true)
 })

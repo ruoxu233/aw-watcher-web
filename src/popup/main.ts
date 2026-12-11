@@ -9,9 +9,8 @@ import {
   setEnabled,
   watchSyncDate,
   watchSyncSuccess,
-  getBrowserName,
+  getNamedSource,
   getHostname,
-  getProfileName,
   getPulse,
 } from '../storage'
 
@@ -36,9 +35,8 @@ async function renderStatus() {
   const enabled = await getEnabled()
   const syncStatus = await getSyncStatus()
   const consentStatus = await getConsentStatus()
-  const browserName = await getBrowserName()
+  const source = await getNamedSource()
   const hostname = await getHostname()
-  const profileName = await getProfileName()
 
   // Enabled checkbox
   const enabledCheckbox = document.getElementById('status-enabled-checkbox')
@@ -57,6 +55,11 @@ async function renderStatus() {
   } else {
     enabledCheckbox.setAttribute('disabled', '')
     showConsentBtn.style.setProperty('display', 'inline-block')
+  }
+
+  if (!source) {
+    enabledCheckbox.disabled = true
+    enabledCheckbox.checked = false
   }
 
   // Connected
@@ -83,7 +86,11 @@ async function renderStatus() {
 
   const tab = await getPulse('lastTabPulse')
   const focus = await getPulse('lastFocusPulse')
-  const query = tab && focus && foregroundQuery(tab.bucket, focus.bucket)
+  const query =
+    source &&
+    tab?.bucket === source.tab &&
+    focus?.bucket === source.focus &&
+    foregroundQuery(tab.bucket, focus.bucket)
   const link = document.querySelector<HTMLAnchorElement>('#foreground-link')
   if (link && baseUrl && query) {
     link.href = baseUrl + '/#/query?' + new URLSearchParams({ q: query })
@@ -94,19 +101,14 @@ async function renderStatus() {
   const browserNameElement = document.getElementById('status-browser')
   if (!(browserNameElement instanceof HTMLElement))
     throw Error('Browser name element is not defined')
-  browserNameElement.innerText = browserName ?? 'unknown'
+  browserNameElement.innerText =
+    source?.name ?? 'Choose a browser name in Settings to start recording'
 
   // Hostname
   const hostnameElement = document.getElementById('status-hostname')
   if (!(hostnameElement instanceof HTMLElement))
     throw Error('Hostname element is not defined')
   hostnameElement.innerText = hostname ?? 'unknown'
-
-  // Profile
-  const profileElement = document.getElementById('status-profile')
-  if (!(profileElement instanceof HTMLElement))
-    throw Error('Profile element is not defined')
-  profileElement.innerText = profileName ?? 'default'
 }
 
 function domListeners() {

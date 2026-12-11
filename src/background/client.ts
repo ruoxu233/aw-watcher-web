@@ -1,13 +1,11 @@
 import config from '../config'
-import { bucketPair } from './bucketPair'
 
 import { AWClient, IEvent } from 'aw-client'
 import retry from 'p-retry'
-import { emitNotification, getBrowser, logHttpError } from './helpers'
+import { emitNotification, logHttpError } from './helpers'
 import {
   getApiKey,
   getHostname,
-  getInstanceId,
   getSyncStatus,
   setSyncStatus,
 } from '../storage'
@@ -116,6 +114,3 @@ export async function sendHeartbeat(
       return false
     })
 }
-
-export const getBucketIds = async () =>
-  bucketPair(await getBrowser(), await getInstanceId(), await getHostname())

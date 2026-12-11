@@ -1,3 +1,4 @@
+import type { NamedSource } from './background/bucketPair'
 import { IEvent } from 'aw-client'
 import browser from 'webextension-polyfill'
 
@@ -74,9 +75,14 @@ export const setBaseUrl = (baseUrl: BaseUrl) =>
   browser.storage.local.set({ baseUrl })
 
 export const getTrackingOptions = async () => {
-  const options = await browser.storage.local.get(['enabled', 'lastPause'])
+  const options = await browser.storage.local.get([
+    'enabled',
+    'lastPause',
+    'namedSource',
+  ])
   return {
-    enabled: Boolean(options.enabled),
+    enabled: Boolean(options.enabled && options.namedSource),
+    source: options.namedSource as NamedSource | undefined,
     lastPause: Number(options.lastPause ?? 0),
   }
 }
@@ -95,34 +101,25 @@ export const setPulse = (key: PulseKey, pulse?: Pulse) =>
     ? browser.storage.local.set({ [key]: pulse })
     : browser.storage.local.remove(key)
 
-// Created by the background heartbeat queue, which serializes first use.
-export const getInstanceId = async (): Promise<string> => {
-  const { focusInstanceId } = await browser.storage.local.get('focusInstanceId')
-  if (typeof focusInstanceId === 'string' && focusInstanceId) return focusInstanceId
-  const id = crypto.randomUUID()
-  await browser.storage.local.set({ focusInstanceId: id })
-  return id
-}
-
-type BrowserName = string
 type StorageData = { [key: string]: any }
-export const getBrowserName = (): Promise<BrowserName | undefined> =>
-  browser.storage.local
-    .get('browserName')
-    .then((data: StorageData) => data.browserName as string | undefined)
-export const setBrowserName = (browserName: BrowserName) =>
-  browser.storage.local.set({ browserName })
+export const getNamedSource = async (): Promise<NamedSource | undefined> =>
+  (await browser.storage.local.get('namedSource')).namedSource as
+    | NamedSource
+    | undefined
 
-// Whether the stored browser name was explicitly chosen in the settings page.
-// Missing (legacy installs) means the name came from auto-detection, which
-// lets getBrowser() repair the pre-fix Edge misdetection without ever
-// overriding a user's explicit choice.
-export const getBrowserNameUserSelected = (): Promise<boolean> =>
-  browser.storage.local
-    .get('browserNameUserSelected')
-    .then((data: StorageData) => Boolean(data.browserNameUserSelected))
-export const setBrowserNameUserSelected = (userSelected: boolean) =>
-  browser.storage.local.set({ browserNameUserSelected: userSelected })
+export const saveNamedSource = (source: NamedSource, apiKey: string) =>
+  browser.storage.local.set({
+    namedSource: source,
+    browserName: source.name,
+    hostname: source.hostname,
+    apiKey,
+    lastPause: Date.now(),
+  })
+
+export const getBrowserName = async (): Promise<string | undefined> =>
+  (await browser.storage.local.get('browserName')).browserName as
+    | string
+    | undefined
 
 type Hostname = string
 export const getHostname = (): Promise<Hostname | undefined> =>
@@ -137,17 +134,3 @@ export const getApiKey = (): Promise<ApiKey | undefined> =>
   browser.storage.local
     .get('apiKey')
     .then((data: StorageData) => data.apiKey as string | undefined)
-export const setApiKey = (apiKey: ApiKey) =>
-  browser.storage.local.set({ apiKey })
-
-type ProfileName = string
-export const getProfileName = (): Promise<ProfileName | undefined> =>
-  browser.storage.local
-    .get('profileName')
-    .then((data: StorageData) => data.profileName as string | undefined)
-export const setProfileName = (profileName: ProfileName) => {
-  const trimmed = profileName.trim()
-  // An empty name means "default profile": drop the key so heartbeats stay unchanged
-  if (trimmed === '') return browser.storage.local.remove('profileName')
-  return browser.storage.local.set({ profileName: trimmed })
-}

@@ -24,7 +24,6 @@ const require = createRequire(import.meta.url)
 const STUB_CLIENT = `
 export const sent = []
 export const focusSent = []
-export const getBucketIds = async () => ({ tab: 'bucket', focus: 'focus-bucket' })
 export const hooks = { beforeSend: undefined }
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
   if (bucketId === 'focus-bucket') {
@@ -167,7 +166,6 @@ beforeEach(() => {
     client.hooks.beforeSend = undefined
     Object.assign(storage.state, {
         enabled: true,
-        profile: undefined,
         lastTabPulse: undefined,
         lastFocusPulse: undefined,
         lastPause: 0,
