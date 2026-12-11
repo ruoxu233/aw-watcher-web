@@ -75,6 +75,7 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
             onActivated: noopEvent,
             onUpdated: noopEvent,
         },
+        windows: { onFocusChanged: noopEvent },
         alarms: { create() {}, onAlarm: noopEvent },
     }
     const storage = loadSource('storage.ts', {
@@ -91,6 +92,7 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
             sendInitialHeartbeat() {},
             tabActivatedListener() {},
             tabUpdatedListener() {},
+            windowFocusListener() {},
         },
         './client': {
             getClient: () => ({ baseURL: 'http://synthetic.invalid' }),

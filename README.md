@@ -21,6 +21,18 @@ context only: they do not automatically create categories or task reports.
 **Learn more:** [Watchers][docs-watchers] • [Architecture][docs-architecture] •
 [Buckets and events][docs-buckets-and-events]
 
+## Window focus
+
+While tracking is enabled, each browser profile writes a `web.window.focus` bucket
+named `aw-watcher-web-focus_<installation UUID>`. Open it in ActivityWatch's
+**Raw Data** view. Focused events contain `focused: true` and the selected URL
+when available. Switching to another application records `focused: false`.
+Use the desktop AFK watcher to distinguish time at the computer from time away.
+
+To limit the existing `web.tab.current` bucket to foreground browsing too,
+enable **Only track when browser is focused** in the extension settings and
+select **Save**. This option defaults to off. Pausing the watcher pauses both streams.
+
 ## Installation
 
 ### Official Releases

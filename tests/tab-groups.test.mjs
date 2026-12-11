@@ -12,56 +12,19 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { STUB_BROWSER, STUB_STORAGE } from './fixtures/window-stubs.mjs'
 
 const SRC_DIR = fileURLToPath(new URL('../src/background/', import.meta.url))
 const require = createRequire(import.meta.url)
 
-const STUB_BROWSER = `
-export const state = { tabs: [], activeTabId: undefined }
-const browser = {
-  tabs: {
-    get: async (id) => {
-      const tab = state.tabs.find((t) => t.id === id)
-      if (!tab) throw new Error('No tab with id ' + id)
-      return tab
-    },
-    query: async (query = {}) =>
-      query.active
-        ? state.tabs.filter((t) => t.id === state.activeTabId)
-        : [...state.tabs],
-  },
-  runtime: { getURL: (path) => path },
-  notifications: { create: () => {} },
-}
-export default browser
-`
-
-const STUB_STORAGE = `
-export const state = {
-  enabled: true,
-  profile: undefined,
-  heartbeatData: undefined,
-  browserName: 'chrome',
-  browserNameUserSelected: false,
-}
-export const getEnabled = async () => state.enabled
-export const getProfileName = async () => state.profile
-export const getHeartbeatData = async () => state.heartbeatData
-export const setHeartbeatData = async (data) => {
-  state.heartbeatData = data
-}
-export const getBrowserName = async () => state.browserName
-export const getBrowserNameUserSelected = async () => state.browserNameUserSelected
-export const setBrowserName = async (name) => {
-  state.browserName = name
-}
-`
-
 const STUB_CLIENT = `
 export const sent = []
+export const focusSent = []
 export const getBucketId = async () => 'bucket'
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
-  sent.push({ timestamp, data: structuredClone(data), pulsetime })
+  const stream = bucketId === 'focus-bucket' ? focusSent : sent
+  stream.push({ timestamp, data: structuredClone(data), pulsetime })
+  return true
 }
 `
 
@@ -163,6 +126,8 @@ let groupCalls
 function makeTab(overrides = {}) {
     return {
         id: 1,
+        active: true,
+        windowId: 1,
         url: 'https://example.com/',
         title: 'Example',
         audible: false,
@@ -203,10 +168,16 @@ beforeEach(() => {
     mock.method(console, 'warn', () => {})
     mock.method(console, 'error', () => {})
     client.sent.length = 0
+    client.focusSent.length = 0
+    browser.state.windowId = 1
+    browser.state.focused = true
     Object.assign(storage.state, {
         enabled: true,
         profile: undefined,
-        heartbeatData: undefined,
+        lastTabPulse: undefined,
+        lastFocusPulse: undefined,
+        onlyWhenFocused: false,
+        lastPause: 0,
     })
     browser.state.tabs = []
     browser.state.activeTabId = undefined
@@ -432,7 +403,7 @@ test('slow group lookups keep overlapping updates in event order', async () => {
             ['https://b.test/', 'Second'],
         ],
     )
-    assert.deepEqual(storage.state.heartbeatData, {
+    assert.deepEqual(storage.state.lastTabPulse.data, {
         ...BASE,
         url: 'https://b.test/',
         tab_group: 'Second',

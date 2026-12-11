@@ -256,3 +256,13 @@ test('fresh install: first successful send is silent', async () => {
     await send(okClient())
     assert.deepEqual(created, [])
 })
+
+test('heartbeat recovery creates a missing focus bucket with its own type', async () => {
+    const created = []
+    const aw = {
+        heartbeat: async () => { if (!created.length) throw new Error('missing bucket') },
+        ensureBucket: async (...args) => { created.push(args) },
+    }
+    assert.equal(await client.sendHeartbeat(aw, 'focus-id', new Date(), { focused: false }, 0, 'web.window.focus'), true)
+    assert.deepEqual(created, [['focus-id', 'web.window.focus', 'host']])
+})

@@ -12,18 +12,6 @@ function watchKey<T>(key: string, cb: (value: T) => void | Promise<void>) {
   return () => browser.storage.local.onChanged.removeListener(listener)
 }
 
-async function waitForKey<T>(key: string, desiredValue: T) {
-  const value = await browser.storage.local.get(key).then((_) => _[key])
-  if (value === desiredValue) return
-  return new Promise<void>((resolve) => {
-    const unsubscribe = watchKey<T>(key, (value) => {
-      if (value !== desiredValue) return
-      resolve()
-      unsubscribe()
-    })
-  })
-}
-
 type SyncStatus = { success?: boolean; date?: string }
 export const getSyncStatus = (): Promise<SyncStatus> =>
   browser.storage.local
@@ -70,11 +58,12 @@ export const setConsentStatus = async (status: ConsentStatus): Promise<void> =>
   })
 
 type Enabled = boolean
-export const waitForEnabled = () => waitForKey('enabled', true)
 export const getEnabled = (): Promise<Enabled> =>
   browser.storage.local.get('enabled').then((_) => Boolean(_.enabled))
 export const setEnabled = (enabled: Enabled) =>
-  browser.storage.local.set({ enabled })
+  browser.storage.local.set(
+    enabled ? { enabled } : { enabled, lastPause: Date.now() },
+  )
 
 type BaseUrl = string
 export const getBaseUrl = (): Promise<BaseUrl | undefined> =>
@@ -84,13 +73,43 @@ export const getBaseUrl = (): Promise<BaseUrl | undefined> =>
 export const setBaseUrl = (baseUrl: BaseUrl) =>
   browser.storage.local.set({ baseUrl })
 
-type HeartbeatData = IEvent['data']
-export const getHeartbeatData = (): Promise<HeartbeatData | undefined> =>
-  browser.storage.local
-    .get('heartbeatData')
-    .then((_) => _.heartbeatData as HeartbeatData | undefined)
-export const setHeartbeatData = (heartbeatData: HeartbeatData) =>
-  browser.storage.local.set({ heartbeatData })
+export const getTrackingOptions = async () => {
+  const options = await browser.storage.local.get([
+    'enabled',
+    'onlyWhenFocused',
+    'lastPause',
+  ])
+  return {
+    enabled: Boolean(options.enabled),
+    onlyWhenFocused: options.onlyWhenFocused === true,
+    lastPause: Number(options.lastPause ?? 0),
+  }
+}
+export const setOnlyWhenFocused = (onlyWhenFocused: boolean) =>
+  browser.storage.local.set({ onlyWhenFocused })
+
+export type Pulse = {
+  data: IEvent['data']
+  time: number
+  bucket: string
+  lastPause: number
+}
+export type PulseKey = 'lastTabPulse' | 'lastFocusPulse'
+export const getPulse = async (key: PulseKey): Promise<Pulse | undefined> =>
+  (await browser.storage.local.get(key))[key] as Pulse | undefined
+export const setPulse = (key: PulseKey, pulse?: Pulse) =>
+  pulse
+    ? browser.storage.local.set({ [key]: pulse })
+    : browser.storage.local.remove(key)
+
+// Created by the background heartbeat queue, which serializes first use.
+export const getFocusBucketId = async (): Promise<string> => {
+  const { focusInstanceId } = await browser.storage.local.get('focusInstanceId')
+  if (focusInstanceId) return 'aw-watcher-web-focus_' + focusInstanceId
+  const id = crypto.randomUUID()
+  await browser.storage.local.set({ focusInstanceId: id })
+  return 'aw-watcher-web-focus_' + id
+}
 
 type BrowserName = string
 type StorageData = { [key: string]: any }

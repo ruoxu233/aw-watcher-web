@@ -16,58 +16,24 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { STUB_BROWSER, STUB_STORAGE } from './fixtures/window-stubs.mjs'
 
 const SRC_DIR = fileURLToPath(new URL('../src/background/', import.meta.url))
 const require = createRequire(import.meta.url)
 
-const STUB_BROWSER = `
-export const state = { tabs: [], activeTabId: undefined }
-const browser = {
-  tabs: {
-    get: async (id) => {
-      const tab = state.tabs.find((t) => t.id === id)
-      if (!tab) throw new Error('No tab with id ' + id)
-      return tab
-    },
-    query: async (query = {}) =>
-      query.active
-        ? state.tabs.filter((t) => t.id === state.activeTabId)
-        : [...state.tabs],
-  },
-  runtime: { getURL: (path) => path },
-  notifications: { create: () => {} },
-}
-export default browser
-`
-
-const STUB_STORAGE = `
-export const state = {
-  enabled: true,
-  profile: undefined,
-  heartbeatData: undefined,
-  browserName: 'chrome',
-  browserNameUserSelected: false,
-}
-export const getEnabled = async () => state.enabled
-export const getProfileName = async () => state.profile
-export const getHeartbeatData = async () => state.heartbeatData
-export const setHeartbeatData = async (data) => {
-  state.heartbeatData = data
-}
-export const getBrowserName = async () => state.browserName
-export const getBrowserNameUserSelected = async () => state.browserNameUserSelected
-export const setBrowserName = async (name) => {
-  state.browserName = name
-}
-`
-
 const STUB_CLIENT = `
 export const sent = []
+export const focusSent = []
 export const getBucketId = async () => 'bucket'
 export const hooks = { beforeSend: undefined }
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
+  if (bucketId === 'focus-bucket') {
+    focusSent.push({ timestamp, data: structuredClone(data), pulsetime })
+    return true
+  }
   if (hooks.beforeSend) await hooks.beforeSend({ timestamp, data })
   sent.push({ timestamp, data: structuredClone(data), pulsetime })
+  return true
 }
 `
 
@@ -169,6 +135,8 @@ const CLIENT = {}
 function makeTab(overrides = {}) {
     return {
         id: 1,
+        active: true,
+        windowId: 1,
         url: 'https://example.com/',
         title: 'Example',
         audible: false,
@@ -193,11 +161,17 @@ beforeEach(() => {
     mock.method(console, 'warn', () => {})
     mock.method(console, 'error', () => {})
     client.sent.length = 0
+    client.focusSent.length = 0
+    browser.state.windowId = 1
+    browser.state.focused = true
     client.hooks.beforeSend = undefined
     Object.assign(storage.state, {
         enabled: true,
         profile: undefined,
-        heartbeatData: undefined,
+        lastTabPulse: undefined,
+        lastFocusPulse: undefined,
+        onlyWhenFocused: false,
+        lastPause: 0,
     })
     browser.state.tabs = []
     browser.state.activeTabId = undefined
@@ -358,3 +332,65 @@ for (const kind of ['alarm', 'activation', 'update']) {
         )
     })
 }
+
+test('switches between windows immediately and ignores a background window activation or navigation', async () => {
+    const a = makeTab({ url: 'https://a.test/', selectedForWindow: true })
+    const b = makeTab({ id: 2, windowId: 2, url: 'https://b.test/', selectedForWindow: true })
+    browser.state.tabs = [a, b]
+    await heartbeat.sendInitialHeartbeat(CLIENT)
+    browser.state.windowId = 2
+    await heartbeat.windowFocusListener(CLIENT)(2)
+    assert.equal(client.focusSent.at(-1).data.url, b.url)
+    assert.equal(client.sent.at(-1).data.url, b.url)
+    const lengths = [client.focusSent.length, client.sent.length]
+    await heartbeat.tabActivatedListener(CLIENT)({ tabId: 1, windowId: 1 })
+    await heartbeat.tabUpdatedListener(CLIENT)(1, { url: a.url }, a)
+    assert.deepEqual([client.focusSent.length, client.sent.length], lengths)
+    b.url += 'next'
+    await heartbeat.tabUpdatedListener(CLIENT)(2, { url: b.url }, b)
+    assert.equal(client.focusSent.at(-1).data.url, b.url)
+})
+
+for (const onlyWhenFocused of [true, false]) {
+    test('blur, alarm in background, and return to same URL with focused-only=' + onlyWhenFocused, async () => {
+        storage.state.onlyWhenFocused = onlyWhenFocused
+        const t = Date.parse('2026-01-01T00:00:00Z')
+        mock.timers.enable({ apis: ['Date'], now: t })
+        const a = makeTab()
+        browser.state.tabs = [a]
+        browser.state.activeTabId = a.id
+        await heartbeat.sendInitialHeartbeat(CLIENT)
+        mock.timers.setTime(t + 10000)
+        browser.state.focused = false
+        await heartbeat.windowFocusListener(CLIENT)(-1)
+        assert.deepEqual(client.focusSent.at(-1).data, { focused: false })
+        const count = client.sent.length
+        mock.timers.setTime(t + 20000)
+        await heartbeat.heartbeatAlarmListener(CLIENT)({ name: 'heartbeat' })
+        assert.equal(client.sent.length, onlyWhenFocused ? count : count + 1)
+        mock.timers.setTime(t + 30000)
+        browser.state.focused = true
+        await heartbeat.windowFocusListener(CLIENT)(1)
+        assert.equal(client.sent.at(-1).pulsetime, onlyWhenFocused ? 0 : 80)
+        assert.deepEqual(client.focusSent.at(-1).data, { focused: true, url: a.url })
+    })
+}
+
+test('resume after pause or a missed heartbeat starts new intervals', async () => {
+    const t = Date.parse('2026-01-01T00:00:00Z')
+    mock.timers.enable({ apis: ['Date'], now: t })
+    browser.state.tabs = [makeTab()]
+    browser.state.activeTabId = 1
+    await heartbeat.sendInitialHeartbeat(CLIENT)
+    storage.state.enabled = false
+    storage.state.lastPause = t + 1000
+    await heartbeat.windowFocusListener(CLIENT)(-1)
+    assert.equal(client.focusSent.length, 1)
+    storage.state.enabled = true
+    for (const offset of [2000, 200000]) {
+        mock.timers.setTime(t + offset)
+        await heartbeat.sendInitialHeartbeat(CLIENT)
+        assert.equal(client.focusSent.at(-1).pulsetime, 0)
+        assert.equal(client.sent.at(-1).pulsetime, 0)
+    }
+})

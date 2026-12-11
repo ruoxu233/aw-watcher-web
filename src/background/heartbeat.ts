@@ -1,13 +1,15 @@
 import browser from 'webextension-polyfill'
-import { getActiveWindowTab, getTab, getTabGroup, getTabs } from './helpers'
+import { getTabGroup } from './helpers'
 import config from '../config'
 import { AWClient, IEvent } from 'aw-client'
 import { getBucketId, sendHeartbeat } from './client'
 import {
-  getEnabled,
-  getHeartbeatData,
+  getTrackingOptions,
+  getFocusBucketId,
+  getPulse,
+  setPulse,
+  type PulseKey,
   getProfileName,
-  setHeartbeatData,
 } from '../storage'
 import deepEqual from 'deep-equal'
 import * as punycode from 'punycode.js'
@@ -37,55 +39,17 @@ function decodeURL(url: string): string {
   }
 }
 
-function formatHeartbeatLogData(data: IEvent['data']) {
-  return Object.entries(data)
-    .map(([key, value]) => {
-      const formattedValue =
-        typeof value === 'string'
-          ? JSON.stringify(value)
-          : value === undefined
-            ? 'undefined'
-            : JSON.stringify(value)
-      return `${key}=${formattedValue}`
-    })
-    .join(', ')
-}
-
 // Chromium adds groupId to Tab objects, but webextension-polyfill's types omit it.
 type TabWithGroup = browser.Tabs.Tab & { groupId?: number }
 
 // Chromium tab group id; -1 or undefined when the tab is not in a group.
 type HeartbeatTab = Pick<
   browser.Tabs.Tab,
-  'url' | 'title' | 'audible' | 'incognito'
+  'url' | 'title' | 'audible' | 'incognito' | 'windowId'
 > & { groupId?: number }
 
-async function heartbeat(
-  client: AWClient,
-  tab: HeartbeatTab | undefined,
-  tabCount: number,
-  now: Date,
-) {
-  const enabled = await getEnabled()
-  if (!enabled) {
-    console.warn('Ignoring heartbeat because client has not been enabled')
-    return
-  }
-
-  if (!tab) {
-    console.warn('Ignoring heartbeat because no active tab was found')
-    return
-  }
-
-  if (!tab.url || !tab.title) {
-    console.warn('Ignoring heartbeat because tab is missing URL or title')
-    return
-  }
-
-  // Extract only the fields we need so we don't retain references to the
-  // full Tab object (which includes favIconUrl — a potentially large base64
-  // data URI).  Over thousands of heartbeats the retained Tab references
-  // cause unbounded memory growth (see #222).
+async function tabData(tab: HeartbeatTab, tabCount: number) {
+  if (!tab.url || !tab.title) return undefined
   const { url, title, audible, incognito, groupId } = tab
   const data: IEvent['data'] = {
     url: decodeURL(url),
@@ -105,37 +69,12 @@ async function heartbeat(
     data.tab_group = group.title
     data.tab_group_color = group.color
   }
-  const previousData = await getHeartbeatData()
-  if (previousData && !deepEqual(previousData, data)) {
-    console.debug(
-      `Sending heartbeat for previous data: ${formatHeartbeatLogData(previousData)}`,
-    )
-    await sendHeartbeat(
-      client,
-      await getBucketId(),
-      new Date(now.getTime() - 1),
-      previousData,
-      config.heartbeat.intervalInSeconds + 20,
-    )
-  }
-  console.debug(`Sending heartbeat: ${formatHeartbeatLogData(data)}`)
-  await sendHeartbeat(
-    client,
-    await getBucketId(),
-    now,
-    data,
-    config.heartbeat.intervalInSeconds + 20,
-  )
-  await setHeartbeatData(data)
+  return data
 }
-
-// Chrome can report URL and title changes before a preceding asynchronous
-// heartbeat finishes. Serialize the complete previousData read/send/write
-// transaction so each update observes the preceding update.
-let heartbeatQueue: Promise<void> = Promise.resolve()
 
 function snapshotTab(tab: TabWithGroup): HeartbeatTab {
   return {
+    windowId: tab.windowId,
     url: tab.url,
     title: tab.title,
     audible: tab.audible,
@@ -144,97 +83,175 @@ function snapshotTab(tab: TabWithGroup): HeartbeatTab {
   }
 }
 
-// Start the tab and tab-count lookups when the event fires, not when its queued
-// task runs. While the server is slow or down, sendHeartbeat's retries hold the
-// queue, so a task can run long after its event; reading the tab then would
-// attach the tab active at that later moment to the event's timestamp (#284).
-// The tab is snapshotted so a long backlog does not retain full Tab objects.
-function lookupTabAtEventTime(tab: Promise<TabWithGroup | undefined>) {
-  const lookup = Promise.all([
-    tab.then((t) => (t ? snapshotTab(t) : undefined)),
-    getTabs().then((tabs) => tabs.length),
+type Client = AWClient | Promise<AWClient>
+type WindowState = { id?: number; focused: boolean }
+type Observation = { focused: boolean; tab?: HeartbeatTab; tabCount: number }
+type SelectedTab = { windowId?: number; tab: Promise<HeartbeatTab | undefined> }
+
+async function observe(
+  window: Promise<WindowState>,
+  selection?: SelectedTab,
+): Promise<Observation | undefined> {
+  const [win, tab, count] = await Promise.all([
+    window,
+    selection
+      ? selection.tab
+      : browser.tabs
+          .query({ active: true, lastFocusedWindow: true })
+          .then(([tab]) => tab && snapshotTab(tab)),
+    browser.tabs.query({}).then((tabs) => tabs.length),
   ])
-  // Awaited inside the queued task; avoid an unhandled rejection until then.
-  lookup.catch(() => undefined)
-  return lookup
+  // A tab event may belong to another window whose selected tab changed in the background.
+  const sourceWindow = selection?.windowId ?? tab?.windowId
+  if (sourceWindow !== undefined && sourceWindow !== win.id) return undefined
+  return { focused: win.focused, tab, tabCount: count }
 }
 
-// Call this before starting asynchronous work so queue order matches event
-// order.
-function queueHeartbeat(task: () => Promise<void>) {
-  // Preserve the consent state when this event arrives, even if the queue is
-  // blocked until after tracking resumes. heartbeat() also checks before send.
-  const enabledAtEventTime = getEnabled()
-  enabledAtEventTime.catch(() => undefined)
-  const queuedHeartbeat = heartbeatQueue.then(async () => {
-    if (await enabledAtEventTime) await task()
+const pulseTime = config.heartbeat.intervalInSeconds + 20
+async function writePulse(
+  client: AWClient,
+  key: PulseKey,
+  bucket: string,
+  type: string,
+  time: number,
+  data: IEvent['data'] | undefined,
+  lastPause: number,
+) {
+  const previous = await getPulse(key)
+  const continuous =
+    previous &&
+    previous.bucket === bucket &&
+    previous.lastPause === lastPause &&
+    time >= previous.time &&
+    time - previous.time <= pulseTime * 1000
+  if (continuous && !deepEqual(previous.data, data)) {
+    await sendHeartbeat(
+      client,
+      bucket,
+      new Date(Math.max(previous.time, time - 1)),
+      previous.data,
+      pulseTime,
+      type,
+    )
+  }
+  if (!data) {
+    if (previous) await setPulse(key)
+    return
+  }
+  // A zero tolerance starts a fresh interval even when the same URL returns after a blur.
+  const ok = await sendHeartbeat(
+    client,
+    bucket,
+    new Date(time),
+    data,
+    continuous ? pulseTime : 0,
+    type,
+  )
+  await setPulse(key, ok ? { bucket, data, time, lastPause } : undefined)
+}
+
+let queue: Promise<void> = Promise.resolve()
+function record(client: Client, observation: Promise<Observation | undefined>) {
+  const time = Date.now()
+  // Capture the window, tab and consent at event time; serialize writes during retries.
+  const input = Promise.all([observation, getTrackingOptions(), client])
+  input.catch(() => undefined)
+  const next = queue.then(async () => {
+    const [sample, options, aw] = await input
+    if (!sample || !options.enabled) return
+    const current = await getTrackingOptions()
+    if (!current.enabled || options.lastPause !== current.lastPause) return
+    const { focused, tab, tabCount } = sample
+    const focusData: IEvent['data'] = { focused }
+    if (focused && tab?.url) focusData.url = decodeURL(tab.url)
+    await writePulse(
+      aw,
+      'lastFocusPulse',
+      await getFocusBucketId(),
+      'web.window.focus',
+      time,
+      focusData,
+      options.lastPause,
+    )
+    if (tab || options.onlyWhenFocused || focused) {
+      const data =
+        tab && (focused || !options.onlyWhenFocused)
+          ? await tabData(tab, tabCount)
+          : undefined
+      await writePulse(
+        aw,
+        'lastTabPulse',
+        await getBucketId(),
+        'web.tab.current',
+        time,
+        data,
+        options.lastPause,
+      )
+    }
   })
-
-  // Keep processing later heartbeats if one fails, while still returning the
-  // original rejection to the caller.
-  heartbeatQueue = queuedHeartbeat.catch(() => undefined)
-  return queuedHeartbeat
+  queue = next.catch((error) =>
+    console.warn('Window observation failed', error),
+  )
+  return queue
 }
 
-export const sendInitialHeartbeat = async (client: AWClient) => {
-  const now = new Date()
-  await queueHeartbeat(async () => {
-    const activeWindowTab = await getActiveWindowTab()
-    const tabs = await getTabs()
-    console.debug('Sending initial heartbeat', activeWindowTab?.url)
-    await heartbeat(client, activeWindowTab, tabs.length, now)
-  })
-}
+const lastWindow = () => browser.windows.getLastFocused()
+
+export const sendInitialHeartbeat = (client: Client) =>
+  record(client, observe(lastWindow()))
 
 export const heartbeatAlarmListener =
-  (client: AWClient) => async (alarm: browser.Alarms.Alarm) => {
+  (client: Client) => (alarm: browser.Alarms.Alarm) => {
     if (alarm.name !== config.heartbeat.alarmName) return
-
-    const now = new Date()
-    const lookup = lookupTabAtEventTime(getActiveWindowTab())
-    await queueHeartbeat(async () => {
-      const [activeWindowTab, tabCount] = await lookup
-      if (!activeWindowTab) return
-      console.debug('Sending heartbeat for alarm', activeWindowTab.url)
-      await heartbeat(client, activeWindowTab, tabCount, now)
-    })
+    return sendInitialHeartbeat(client)
   }
+
+export const windowFocusListener = (client: Client) => (windowId: number) => {
+  if (windowId === browser.windows.WINDOW_ID_NONE) {
+    return record(client, Promise.resolve({ focused: false, tabCount: 0 }))
+  }
+  // Use the window identified by this event, even if focus moves again before delivery.
+  const tab = browser.tabs
+    .query({ active: true, windowId })
+    .then(([tab]) => tab && snapshotTab(tab))
+  return record(
+    client,
+    observe(Promise.resolve({ id: windowId, focused: true }), {
+      windowId,
+      tab,
+    }),
+  )
+}
 
 export const tabActivatedListener =
-  (client: AWClient) =>
-  async (activeInfo: browser.Tabs.OnActivatedActiveInfoType) => {
-    const now = new Date()
-    const lookup = lookupTabAtEventTime(getTab(activeInfo.tabId))
-    await queueHeartbeat(async () => {
-      const [tab, tabCount] = await lookup
-      console.debug('Sending heartbeat for tab activation', tab?.url)
-      await heartbeat(client, tab, tabCount, now)
-    })
-  }
+  (client: Client) => (info: browser.Tabs.OnActivatedActiveInfoType) =>
+    record(
+      client,
+      observe(lastWindow(), {
+        windowId: info.windowId,
+        tab: browser.tabs.get(info.tabId).then(snapshotTab),
+      }),
+    )
 
 export const tabUpdatedListener =
-  (client: AWClient) =>
-  async (
-    tabId: number,
-    changeInfo: browser.Tabs.OnUpdatedChangeInfoType & { groupId?: number },
+  (client: Client) =>
+  (
+    _tabId: number,
+    change: browser.Tabs.OnUpdatedChangeInfoType & { groupId?: number },
     tab: browser.Tabs.Tab,
   ) => {
     if (
-      changeInfo.url === undefined &&
-      changeInfo.title === undefined &&
-      changeInfo.groupId === undefined
-    ) {
+      !tab.active ||
+      (change.url === undefined &&
+        change.title === undefined &&
+        change.groupId === undefined)
+    )
       return
-    }
-
-    const now = new Date()
-    const tabSnapshot = snapshotTab(tab)
-    await queueHeartbeat(async () => {
-      const activeWindowTab = await getActiveWindowTab()
-      if (activeWindowTab?.id !== tabId) return
-
-      const tabs = await getTabs()
-      console.debug('Sending heartbeat for tab update', tabSnapshot.url)
-      await heartbeat(client, tabSnapshot, tabs.length, now)
-    })
+    return record(
+      client,
+      observe(lastWindow(), {
+        windowId: tab.windowId,
+        tab: Promise.resolve(snapshotTab(tab)),
+      }),
+    )
   }

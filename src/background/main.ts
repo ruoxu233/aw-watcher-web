@@ -5,6 +5,7 @@ import {
   sendInitialHeartbeat,
   tabActivatedListener,
   tabUpdatedListener,
+  windowFocusListener,
 } from './heartbeat'
 import { getClient, detectHostname, loadApiKey } from './client'
 import { getIsConsentRequired, installAction } from './consent'
@@ -15,7 +16,6 @@ import {
   setConsentStatus,
   setEnabled,
   setHostname,
-  waitForEnabled,
 } from '../storage'
 
 function getConsentRequired() {
@@ -29,7 +29,7 @@ async function autodetectHostname(client: ReturnType<typeof getClient>) {
   if (hostname === undefined) {
     const detectedHostname = await detectHostname(client)
     if (detectedHostname !== undefined) {
-      setHostname(detectedHostname)
+      await setHostname(detectedHostname)
     }
   }
 }
@@ -40,6 +40,8 @@ console.info('Starting...')
 console.debug('Creating client')
 const client = getClient()
 const clientReady = loadApiKey(client)
+  .then(() => autodetectHostname(client))
+  .then(() => client)
 
 browser.runtime.onInstalled.addListener(async ({ reason }) => {
   const { consent } = await getConsentStatus()
@@ -62,35 +64,24 @@ browser.runtime.onInstalled.addListener(async ({ reason }) => {
       url: browser.runtime.getURL('src/consent/index.html'),
     })
   }
-
-  await clientReady
-  await autodetectHostname(client)
 })
 
 console.debug('Creating alarms and tab listeners')
 browser.alarms.create(config.heartbeat.alarmName, {
   periodInMinutes: Math.floor(config.heartbeat.intervalInSeconds / 60),
 })
-browser.alarms.onAlarm.addListener(async (alarm) => {
-  await clientReady
-  return heartbeatAlarmListener(client)(alarm)
-})
-browser.tabs.onActivated.addListener(async (activeInfo) => {
-  await clientReady
-  return tabActivatedListener(client)(activeInfo)
-})
-browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  await clientReady
-  return tabUpdatedListener(client)(tabId, changeInfo, tab)
+browser.alarms.onAlarm.addListener(heartbeatAlarmListener(clientReady))
+browser.tabs.onActivated.addListener(tabActivatedListener(clientReady))
+browser.tabs.onUpdated.addListener(tabUpdatedListener(clientReady))
+browser.windows.onFocusChanged.addListener(windowFocusListener(clientReady))
+browser.storage.local.onChanged.addListener((changes) => {
+  if (changes.enabled?.newValue === true && changes.enabled.oldValue !== true) {
+    void sendInitialHeartbeat(clientReady)
+  }
 })
 
-console.debug('Setting base url')
 clientReady
   .then(() => setBaseUrl(client.baseURL))
-  .then(() =>
-    console.debug('Waiting for enable before sending initial heartbeat'),
-  )
-  .then(waitForEnabled)
   .then(() => sendInitialHeartbeat(client))
   .then(() => console.info('Started successfully'))
   .catch((err) => console.error('Failed to initialize extension:', err))

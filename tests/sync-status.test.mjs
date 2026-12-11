@@ -138,3 +138,11 @@ test('a later success advances the sync time', async () => {
     assert.equal(status.success, true)
     assert.notEqual(status.date, first)
 })
+
+test('focus bucket id survives reloads and a different installation gets its own id', async () => {
+    const first = await storage.getFocusBucketId()
+    assert.match(first, /^aw-watcher-web-focus_[0-9a-f-]{36}$/)
+    assert.equal(await storage.getFocusBucketId(), first)
+    delete stub.store.focusInstanceId
+    assert.notEqual(await storage.getFocusBucketId(), first)
+})

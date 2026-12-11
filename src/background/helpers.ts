@@ -19,37 +19,6 @@ async function refineFirefoxFork(): Promise<string> {
   }
 }
 
-export const getTab = (id: number) => browser.tabs.get(id)
-export const getTabs = (query: browser.Tabs.QueryQueryInfoType = {}) =>
-  browser.tabs.query(query)
-
-export const getActiveWindowTab = async (): Promise<
-  browser.Tabs.Tab | undefined
-> => {
-  const tabs = await getTabs({
-    active: true,
-    currentWindow: true,
-  })
-
-  if (tabs.length > 0) {
-    return tabs[0]
-  }
-
-  console.debug('No active tab found in current window')
-
-  const allTabs = await getTabs({
-    active: true,
-  })
-
-  if (allTabs.length > 0) {
-    return allTabs[0]
-  }
-
-  console.debug('No active tab found in any window')
-
-  return undefined
-}
-
 // Tab group support from a contributor patch (c487e4d). Tab groups are
 // Chromium-only (chrome.tabGroups). webextension-polyfill does not expose the
 // namespace, so reach for it via the global and treat its absence (Firefox,

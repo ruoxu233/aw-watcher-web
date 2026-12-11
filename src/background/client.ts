@@ -23,16 +23,15 @@ export function ensureBucket(
   client: AWClient,
   bucketId: string,
   hostname: string,
+  bucketType: string,
 ) {
   return retry(
     () =>
-      client
-        .ensureBucket(bucketId, 'web.tab.current', hostname)
-        .catch((err) => {
-          console.error('Failed to create bucket, retrying...')
-          logHttpError(err)
-          return Promise.reject(err)
-        }),
+      client.ensureBucket(bucketId, bucketType, hostname).catch((err) => {
+        console.error('Failed to create bucket, retrying...')
+        logHttpError(err)
+        return Promise.reject(err)
+      }),
     { retries: 3, minTimeout: 500 },
   )
 }
@@ -72,6 +71,7 @@ export async function sendHeartbeat(
   timestamp: Date,
   data: IEvent['data'],
   pulsetime: number,
+  bucketType = 'web.tab.current',
 ) {
   const hostname = (await getHostname()) ?? 'unknown'
   const syncStatus = await getSyncStatus()
@@ -85,7 +85,7 @@ export async function sendHeartbeat(
     {
       retries: 3,
       onFailedAttempt: () =>
-        ensureBucket(client, bucketId, hostname)
+        ensureBucket(client, bucketId, hostname, bucketType)
           .then(() => {})
           .catch(() => {}),
     },
@@ -98,8 +98,9 @@ export async function sendHeartbeat(
         )
       }
       setSyncStatus(true)
+      return true
     })
-    .catch((err) => {
+    .catch(async (err) => {
       // `undefined` is a fresh install with nothing stored yet: announce that
       // too. Only an already-announced outage (`false`) stays silent.
       if (syncStatus.success !== false) {
@@ -109,7 +110,8 @@ export async function sendHeartbeat(
         )
       }
       setSyncStatus(false)
-      return logHttpError(err)
+      await logHttpError(err)
+      return false
     })
 }
 
