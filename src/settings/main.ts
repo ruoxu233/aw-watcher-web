@@ -8,8 +8,6 @@ import {
   setHostname,
   setApiKey,
   getProfileName,
-  getTrackingOptions,
-  setOnlyWhenFocused,
   setProfileName,
 } from '../storage'
 import { detectBrowser } from '../background/helpers'
@@ -65,9 +63,6 @@ async function saveOptions(e: SubmitEvent): Promise<void> {
     await setBrowserNameUserSelected(true)
     await setHostname(hostname)
     await setProfileName(profileName)
-    await setOnlyWhenFocused(
-      document.querySelector<HTMLInputElement>('#onlyWhenFocused')!.checked,
-    )
     if (apiKey) {
       await setApiKey(apiKey)
     } else {
@@ -129,10 +124,6 @@ async function restoreOptions(): Promise<void> {
     if (profileNameInput && profileName !== undefined) {
       profileNameInput.value = profileName
     }
-
-    document.querySelector<HTMLInputElement>('#onlyWhenFocused')!.checked = (
-      await getTrackingOptions()
-    ).onlyWhenFocused
 
     const apiKey = await getApiKey()
     const apiKeyInput = document.querySelector<HTMLInputElement>('#apiKey')

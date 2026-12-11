@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url)
 const STUB_CLIENT = `
 export const sent = []
 export const focusSent = []
-export const getBucketId = async () => 'bucket'
+export const getBucketIds = async () => ({ tab: 'bucket', focus: 'focus-bucket' })
 export const hooks = { beforeSend: undefined }
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
   if (bucketId === 'focus-bucket') {
@@ -170,7 +170,6 @@ beforeEach(() => {
         profile: undefined,
         lastTabPulse: undefined,
         lastFocusPulse: undefined,
-        onlyWhenFocused: false,
         lastPause: 0,
     })
     browser.state.tabs = []
@@ -201,17 +200,13 @@ test('a backlogged alarm heartbeat carries the tab active at its timestamp', asy
     }
 
     mock.timers.setTime(T0 + 60_000)
-    const alarm1 = heartbeat.heartbeatAlarmListener(CLIENT)({
-        name: 'heartbeat',
-    })
+    const alarm1 = heartbeat.sendInitialHeartbeat(CLIENT)
     await tick() // alarm1 now stuck inside sendHeartbeat
 
     // A is still active when the second alarm fires.
     const T2 = T0 + 120_000
     mock.timers.setTime(T2)
-    const alarm2 = heartbeat.heartbeatAlarmListener(CLIENT)({
-        name: 'heartbeat',
-    })
+    const alarm2 = heartbeat.sendInitialHeartbeat(CLIENT)
     await tick()
 
     // A new tab opens after T2; the queued alarm must retain the old count.
@@ -253,9 +248,7 @@ test('a backlogged tab activation carries the tab as it was when activated', asy
     }
 
     mock.timers.setTime(T0 + 60_000)
-    const alarm = heartbeat.heartbeatAlarmListener(CLIENT)({
-        name: 'heartbeat',
-    })
+    const alarm = heartbeat.sendInitialHeartbeat(CLIENT)
     await tick() // stuck inside sendHeartbeat
 
     const T1 = T0 + 70_000
@@ -297,9 +290,7 @@ for (const kind of ['alarm', 'activation', 'update']) {
             await gate.promise
         }
         mock.timers.setTime(T0 + 60_000)
-        const blocked = heartbeat.heartbeatAlarmListener(CLIENT)({
-            name: 'heartbeat',
-        })
+        const blocked = heartbeat.sendInitialHeartbeat(CLIENT)
         await tick()
         storage.state.enabled = false
         browser.state.activeTabId = b.id
@@ -307,9 +298,7 @@ for (const kind of ['alarm', 'activation', 'update']) {
         mock.timers.setTime(pausedTime)
         const paused =
             kind === 'alarm'
-                ? heartbeat.heartbeatAlarmListener(CLIENT)({
-                      name: 'heartbeat',
-                  })
+                ? heartbeat.sendInitialHeartbeat(CLIENT)
                 : kind === 'activation'
                   ? heartbeat.tabActivatedListener(CLIENT)({ tabId: b.id })
                   : heartbeat.tabUpdatedListener(CLIENT)(
@@ -340,48 +329,48 @@ test('switches between windows immediately and ignores a background window activ
     await heartbeat.sendInitialHeartbeat(CLIENT)
     browser.state.windowId = 2
     await heartbeat.windowFocusListener(CLIENT)(2)
-    assert.equal(client.focusSent.at(-1).data.url, b.url)
+    assert.deepEqual(client.focusSent.at(-1).data, { focused: true })
     assert.equal(client.sent.at(-1).data.url, b.url)
     const lengths = [client.focusSent.length, client.sent.length]
     await heartbeat.tabActivatedListener(CLIENT)({ tabId: 1, windowId: 1 })
     await heartbeat.tabUpdatedListener(CLIENT)(1, { url: a.url }, a)
     assert.deepEqual([client.focusSent.length, client.sent.length], lengths)
+    const focusCount = client.focusSent.length
     b.url += 'next'
     await heartbeat.tabUpdatedListener(CLIENT)(2, { url: b.url }, b)
-    assert.equal(client.focusSent.at(-1).data.url, b.url)
+    assert.equal(client.sent.at(-1).data.url, b.url)
+    assert.equal(client.focusSent.length, focusCount)
 })
 
-for (const onlyWhenFocused of [true, false]) {
-    test('blur, alarm in background, and return to same URL with focused-only=' + onlyWhenFocused, async () => {
-        storage.state.onlyWhenFocused = onlyWhenFocused
-        const t = Date.parse('2026-01-01T00:00:00Z')
-        mock.timers.enable({ apis: ['Date'], now: t })
-        const a = makeTab()
-        browser.state.tabs = [a]
-        browser.state.activeTabId = a.id
-        await heartbeat.sendInitialHeartbeat(CLIENT)
-        mock.timers.setTime(t + 10000)
-        browser.state.focused = false
-        await heartbeat.windowFocusListener(CLIENT)(-1)
-        assert.deepEqual(client.focusSent.at(-1).data, { focused: false })
-        const count = client.sent.length
-        mock.timers.setTime(t + 20000)
-        await heartbeat.heartbeatAlarmListener(CLIENT)({ name: 'heartbeat' })
-        assert.equal(client.sent.length, onlyWhenFocused ? count : count + 1)
-        mock.timers.setTime(t + 30000)
-        browser.state.focused = true
-        await heartbeat.windowFocusListener(CLIENT)(1)
-        assert.equal(client.sent.at(-1).pulsetime, onlyWhenFocused ? 0 : 80)
-        assert.deepEqual(client.focusSent.at(-1).data, { focused: true, url: a.url })
-    })
-}
+test('the last used window continues reporting tabs while the profile is unfocused', async () => {
+    const t = Date.parse('2026-01-01T00:00:00Z')
+    mock.timers.enable({ apis: ['Date'], now: t })
+    const a = makeTab()
+    browser.state.tabs = [a]
+    browser.state.activeTabId = a.id
+    await heartbeat.windowFocusListener(CLIENT)(1)
+    mock.timers.setTime(t + 10000)
+    browser.state.focused = false
+    await heartbeat.windowFocusListener(CLIENT)(-1)
+    assert.deepEqual(client.focusSent.at(-1).data, { focused: false })
+    assert.equal(client.sent.at(-1).data.url, a.url)
+    mock.timers.setTime(t + 20000)
+    a.url += 'background'
+    await heartbeat.tabUpdatedListener(CLIENT)(a.id, { url: a.url }, a)
+    assert.equal(client.sent.at(-1).data.url, a.url)
+    mock.timers.setTime(t + 30000)
+    browser.state.focused = true
+    await heartbeat.windowFocusListener(CLIENT)(1)
+    assert.equal(client.sent.at(-1).pulsetime, 80)
+    assert.deepEqual(client.focusSent.at(-1).data, { focused: true })
+})
 
 test('resume after pause or a missed heartbeat starts new intervals', async () => {
     const t = Date.parse('2026-01-01T00:00:00Z')
     mock.timers.enable({ apis: ['Date'], now: t })
     browser.state.tabs = [makeTab()]
     browser.state.activeTabId = 1
-    await heartbeat.sendInitialHeartbeat(CLIENT)
+    await heartbeat.windowFocusListener(CLIENT)(1)
     storage.state.enabled = false
     storage.state.lastPause = t + 1000
     await heartbeat.windowFocusListener(CLIENT)(-1)
@@ -389,7 +378,7 @@ test('resume after pause or a missed heartbeat starts new intervals', async () =
     storage.state.enabled = true
     for (const offset of [2000, 200000]) {
         mock.timers.setTime(t + offset)
-        await heartbeat.sendInitialHeartbeat(CLIENT)
+        await heartbeat.windowFocusListener(CLIENT)(1)
         assert.equal(client.focusSent.at(-1).pulsetime, 0)
         assert.equal(client.sent.at(-1).pulsetime, 0)
     }
@@ -404,4 +393,30 @@ test('a blur and a new window in one millisecond have distinct AW start times', 
     await heartbeat.windowFocusListener(CLIENT)(1)
     assert.equal(client.focusSent.at(-1).timestamp.getTime(), t + 1)
     assert.equal(client.focusSent.at(-2).timestamp.getTime(), t)
+})
+
+test('closing the last window ends the selected tab and still records blur', async () => {
+    browser.state.tabs = [makeTab()]
+    browser.state.activeTabId = 1
+    await heartbeat.windowFocusListener(CLIENT)(1)
+    browser.state.windowId = undefined
+    browser.state.tabs = []
+    await heartbeat.windowFocusListener(CLIENT)(-1)
+    assert.deepEqual(client.focusSent.at(-1).data, { focused: false })
+    assert.equal(storage.state.lastTabPulse, undefined)
+    browser.state.windowId = 2
+    browser.state.tabs = [makeTab({ windowId: 2 })]
+    await heartbeat.windowFocusListener(CLIENT)(2)
+    assert.equal(client.sent.at(-1).pulsetime, 0)
+})
+
+test('upgrading does not replay a cached focus URL or bridge the legacy tab interval', async () => {
+    const oldPulse = { data: { focused: true, url: 'https://old.test/' }, time: Date.now(), lastPause: 0 }
+    storage.state.lastFocusPulse = { ...oldPulse, bucket: 'old-focus-bucket' }
+    storage.state.lastTabPulse = { ...oldPulse, bucket: 'old-tab-bucket' }
+    browser.state.tabs = [makeTab()]
+    browser.state.activeTabId = 1
+    await heartbeat.windowFocusListener(CLIENT)(1)
+    assert.deepEqual(client.focusSent.map(p => p.data), [{ focused: true }])
+    assert.deepEqual(client.sent.map(p => p.pulsetime), [0])
 })

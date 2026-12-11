@@ -90,7 +90,6 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
         },
         './focusMonitor': loadSource('background/focusMonitor.ts', {}),
         './heartbeat': {
-            heartbeatAlarmListener() {},
             sendInitialHeartbeat() {},
             tabActivatedListener() {},
             tabUpdatedListener() {},

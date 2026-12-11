@@ -2,10 +2,9 @@ import browser from 'webextension-polyfill'
 import { getTabGroup } from './helpers'
 import config from '../config'
 import { AWClient, IEvent } from 'aw-client'
-import { getBucketId, sendHeartbeat } from './client'
+import { getBucketIds, sendHeartbeat } from './client'
 import {
   getTrackingOptions,
-  getFocusBucketId,
   getPulse,
   setPulse,
   type PulseKey,
@@ -84,8 +83,8 @@ function snapshotTab(tab: TabWithGroup): HeartbeatTab {
 }
 
 type Client = AWClient | Promise<AWClient>
-type WindowState = { id?: number; focused: boolean }
-type Observation = { focused: boolean; tab?: HeartbeatTab; tabCount: number }
+type WindowState = { id?: number }
+type Observation = { tab?: HeartbeatTab; tabCount: number }
 type SelectedTab = { windowId?: number; tab: Promise<HeartbeatTab | undefined> }
 
 async function observe(
@@ -104,7 +103,7 @@ async function observe(
   // A tab event may belong to another window whose selected tab changed in the background.
   const sourceWindow = selection?.windowId ?? tab?.windowId
   if (sourceWindow !== undefined && sourceWindow !== win.id) return undefined
-  return { focused: win.focused, tab, tabCount: count }
+  return { tab, tabCount: count }
 }
 
 const pulseTime = config.heartbeat.intervalInSeconds + 20
@@ -143,7 +142,7 @@ async function writePulse(
     if (previous) await setPulse(key)
     return
   }
-  // A zero tolerance starts a fresh interval even when the same URL returns after a blur.
+  // Start a fresh interval after a pause, a long gap, or a bucket change.
   const ok = await sendHeartbeat(
     client,
     bucket,
@@ -156,37 +155,38 @@ async function writePulse(
 }
 
 let queue: Promise<void> = Promise.resolve()
-function record(client: Client, observation: Promise<Observation | undefined>) {
+function record(
+  client: Client,
+  observation: Promise<Observation | undefined>,
+  focus?: { focused: boolean; time: number },
+) {
   const time = Date.now()
   // Capture the window, tab and consent at event time; serialize writes during retries.
   const input = Promise.all([observation, getTrackingOptions(), client])
   input.catch(() => undefined)
   const next = queue.then(async () => {
     const [sample, options, aw] = await input
-    if (!sample || !options.enabled) return
+    if ((!sample && !focus) || !options.enabled) return
     const current = await getTrackingOptions()
     if (!current.enabled || options.lastPause !== current.lastPause) return
-    const { focused, tab, tabCount } = sample
-    const focusData: IEvent['data'] = { focused }
-    if (focused && tab?.url) focusData.url = decodeURL(tab.url)
-    await writePulse(
-      aw,
-      'lastFocusPulse',
-      await getFocusBucketId(),
-      'web.window.focus',
-      time,
-      focusData,
-      options.lastPause,
-    )
-    if (tab || options.onlyWhenFocused || focused) {
-      const data =
-        tab && (focused || !options.onlyWhenFocused)
-          ? await tabData(tab, tabCount)
-          : undefined
+    const buckets = await getBucketIds()
+    if (focus) {
+      await writePulse(
+        aw,
+        'lastFocusPulse',
+        buckets.focus,
+        'web.window.focus',
+        focus.time,
+        { focused: focus.focused },
+        options.lastPause,
+      )
+    }
+    if (sample) {
+      const data = sample.tab && (await tabData(sample.tab, sample.tabCount))
       await writePulse(
         aw,
         'lastTabPulse',
-        await getBucketId(),
+        buckets.tab,
         'web.tab.current',
         time,
         data,
@@ -200,33 +200,44 @@ function record(client: Client, observation: Promise<Observation | undefined>) {
   return queue
 }
 
-const lastWindow = () => browser.windows.getLastFocused()
+export async function lastWindow(): Promise<{ id?: number; focused?: boolean }> {
+  try {
+    return await browser.windows.getLastFocused()
+  } catch (error) {
+    // Chrome can keep running without any browser windows.
+    if ((await browser.windows.getAll()).length === 0) return {}
+    throw error
+  }
+}
 
 export const sendInitialHeartbeat = (client: Client) =>
   record(client, observe(lastWindow()))
 
-export const heartbeatAlarmListener =
-  (client: Client) => (alarm: browser.Alarms.Alarm) => {
-    if (alarm.name !== config.heartbeat.alarmName) return
-    return sendInitialHeartbeat(client)
-  }
-
-export const windowFocusListener = (client: Client) => (windowId: number) => {
-  if (windowId === browser.windows.WINDOW_ID_NONE) {
-    return record(client, Promise.resolve({ focused: false, tabCount: 0 }))
-  }
-  // Use the window identified by this event, even if focus moves again before delivery.
-  const tab = browser.tabs
-    .query({ active: true, windowId })
-    .then(([tab]) => tab && snapshotTab(tab))
-  return record(
-    client,
-    observe(Promise.resolve({ id: windowId, focused: true }), {
-      windowId,
-      tab,
-    }),
-  )
+function observeWindow(win: WindowState): Promise<Observation | undefined> {
+  if (win.id === undefined) return Promise.resolve({ tabCount: 0 })
+  return observe(Promise.resolve(win), {
+    windowId: win.id,
+    tab: browser.tabs
+      .query({ active: true, windowId: win.id })
+      .then(([tab]) => tab && snapshotTab(tab)),
+  })
 }
+
+export const windowFocusListener =
+  (client: Client) =>
+  (windowId: number, time = Date.now()) => {
+    const focused = windowId !== browser.windows.WINDOW_ID_NONE
+    // While another app has focus, the most recently used browser window still
+    // has a selected tab. A browser with no windows has only a focus observation.
+    const selection = focused
+      ? observeWindow({ id: windowId })
+      : lastWindow().then(observeWindow)
+    return record(
+      client,
+      selection.catch(() => undefined),
+      { focused, time },
+    )
+  }
 
 export const tabActivatedListener =
   (client: Client) => (info: browser.Tabs.OnActivatedActiveInfoType) =>

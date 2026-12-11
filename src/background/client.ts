@@ -1,4 +1,5 @@
 import config from '../config'
+import { bucketPair } from './bucketPair'
 
 import { AWClient, IEvent } from 'aw-client'
 import retry from 'p-retry'
@@ -6,6 +7,7 @@ import { emitNotification, getBrowser, logHttpError } from './helpers'
 import {
   getApiKey,
   getHostname,
+  getInstanceId,
   getSyncStatus,
   setSyncStatus,
 } from '../storage'
@@ -115,12 +117,5 @@ export async function sendHeartbeat(
     })
 }
 
-export const getBucketId = async (): Promise<string> => {
-  const browser = await getBrowser()
-  const hostname = await getHostname()
-  if (hostname !== undefined) {
-    return `aw-watcher-web-${browser}_${hostname}`
-  } else {
-    return `aw-watcher-web-${browser}`
-  }
-}
+export const getBucketIds = async () =>
+  bucketPair(await getBrowser(), await getInstanceId(), await getHostname())

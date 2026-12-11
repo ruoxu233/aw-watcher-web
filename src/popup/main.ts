@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill'
 import config from '../config'
+import { foregroundQuery } from '../background/bucketPair'
 import {
   getBaseUrl,
   getConsentStatus,
@@ -11,6 +12,7 @@ import {
   getBrowserName,
   getHostname,
   getProfileName,
+  getPulse,
 } from '../storage'
 
 function setConnected(connected: boolean | undefined) {
@@ -78,6 +80,15 @@ async function renderStatus() {
   if (!(webuiLink instanceof HTMLAnchorElement))
     throw Error('Web UI link is not an anchor')
   webuiLink.href = baseUrl ?? '#'
+
+  const tab = await getPulse('lastTabPulse')
+  const focus = await getPulse('lastFocusPulse')
+  const query = tab && focus && foregroundQuery(tab.bucket, focus.bucket)
+  const link = document.querySelector<HTMLAnchorElement>('#foreground-link')
+  if (link && baseUrl && query) {
+    link.href = baseUrl + '/#/query?' + new URLSearchParams({ q: query })
+    link.hidden = false
+  }
 
   // Browser name
   const browserNameElement = document.getElementById('status-browser')

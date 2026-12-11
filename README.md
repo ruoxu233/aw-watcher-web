@@ -23,17 +23,28 @@ context only: they do not automatically create categories or task reports.
 
 ## Window focus
 
-While tracking is enabled, each browser profile writes a `web.window.focus` bucket
-named `aw-watcher-web-focus_<installation UUID>`. Open it in ActivityWatch's
-**Raw Data** view. Focused events contain `focused: true` and the selected URL
-when available. Switching to another application records `focused: false`.
-The extension listens for window changes and checks focus once a second while
-its background worker is running to recover transitions the browser omits.
-Use the desktop AFK watcher to distinguish time at the computer from time away.
+The tab bucket (`web.tab.current`) records the selected page in this browser
+profile's most recently used window, including while another application is
+in front. The companion focus bucket (`web.window.focus`) contains a single
+boolean, `focused`. Changing tabs or switching between two windows in the
+same profile can change the selected page within one continuous focus interval.
 
-To limit the existing `web.tab.current` bucket to foreground browsing too,
-enable **Only track when browser is focused** in the extension settings and
-select **Save**. This option defaults to off. Pausing the watcher pauses both streams.
+In the extension popup, select **Foreground tabs**, choose a time range in
+the ActivityWatch Query Explorer, and run **Query**. This returns the portions
+of tab events that overlap recorded focus. Periods without focus observations
+are omitted. Use the desktop AFK watcher as well when measuring time at the computer.
+
+The two bucket IDs use the same suffix, for example
+`aw-watcher-web-tab-work_<installation UUID>_<hostname>` and
+`aw-watcher-web-focus-work_<installation UUID>_<hostname>`. **Browser**
+can be a custom name such as `work`. **Profile name** optionally adds a label
+to tab events. Two installations can use identical labels and still have
+independent histories.
+
+Upgrading the focus prototype starts a new pair, reusing its local installation
+UUID. Existing buckets remain available under their original IDs. The old
+**Only track when browser is focused** setting no longer filters collection.
+The **Enabled** switch controls both streams.
 
 ## Installation
 

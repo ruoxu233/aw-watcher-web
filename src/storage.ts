@@ -74,19 +74,12 @@ export const setBaseUrl = (baseUrl: BaseUrl) =>
   browser.storage.local.set({ baseUrl })
 
 export const getTrackingOptions = async () => {
-  const options = await browser.storage.local.get([
-    'enabled',
-    'onlyWhenFocused',
-    'lastPause',
-  ])
+  const options = await browser.storage.local.get(['enabled', 'lastPause'])
   return {
     enabled: Boolean(options.enabled),
-    onlyWhenFocused: options.onlyWhenFocused === true,
     lastPause: Number(options.lastPause ?? 0),
   }
 }
-export const setOnlyWhenFocused = (onlyWhenFocused: boolean) =>
-  browser.storage.local.set({ onlyWhenFocused })
 
 export type Pulse = {
   data: IEvent['data']
@@ -103,12 +96,12 @@ export const setPulse = (key: PulseKey, pulse?: Pulse) =>
     : browser.storage.local.remove(key)
 
 // Created by the background heartbeat queue, which serializes first use.
-export const getFocusBucketId = async (): Promise<string> => {
+export const getInstanceId = async (): Promise<string> => {
   const { focusInstanceId } = await browser.storage.local.get('focusInstanceId')
-  if (focusInstanceId) return 'aw-watcher-web-focus_' + focusInstanceId
+  if (typeof focusInstanceId === 'string' && focusInstanceId) return focusInstanceId
   const id = crypto.randomUUID()
   await browser.storage.local.set({ focusInstanceId: id })
-  return 'aw-watcher-web-focus_' + id
+  return id
 }
 
 type BrowserName = string

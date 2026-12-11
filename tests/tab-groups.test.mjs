@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url)
 const STUB_CLIENT = `
 export const sent = []
 export const focusSent = []
-export const getBucketId = async () => 'bucket'
+export const getBucketIds = async () => ({ tab: 'bucket', focus: 'focus-bucket' })
 export const sendHeartbeat = async (client, bucketId, timestamp, data, pulsetime) => {
   const stream = bucketId === 'focus-bucket' ? focusSent : sent
   stream.push({ timestamp, data: structuredClone(data), pulsetime })
@@ -176,7 +176,6 @@ beforeEach(() => {
         profile: undefined,
         lastTabPulse: undefined,
         lastFocusPulse: undefined,
-        onlyWhenFocused: false,
         lastPause: 0,
     })
     browser.state.tabs = []
@@ -308,7 +307,7 @@ test('a group rename is picked up by the heartbeat alarm', async () => {
     await heartbeat.sendInitialHeartbeat(CLIENT)
 
     groups.set(7, { id: 7, title: 'Renamed', color: 'blue' })
-    await heartbeat.heartbeatAlarmListener(CLIENT)({ name: 'heartbeat' })
+    await heartbeat.sendInitialHeartbeat(CLIENT)
 
     assert.deepEqual(
         sentData().map((data) => data.tab_group),

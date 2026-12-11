@@ -1,13 +1,13 @@
 import browser from 'webextension-polyfill'
 import config from '../config'
 import {
-  heartbeatAlarmListener,
+  lastWindow,
   sendInitialHeartbeat,
   tabActivatedListener,
   tabUpdatedListener,
   windowFocusListener,
 } from './heartbeat'
-import { createFocusMonitor } from './focusMonitor'
+import { createFocusMonitor, focusSettleMs } from './focusMonitor'
 import { getClient, detectHostname, loadApiKey } from './client'
 import { getIsConsentRequired, installAction } from './consent'
 import {
@@ -72,11 +72,13 @@ console.debug('Creating alarms and tab listeners')
 browser.alarms.create(config.heartbeat.alarmName, {
   periodInMinutes: Math.floor(config.heartbeat.intervalInSeconds / 60),
 })
-browser.alarms.onAlarm.addListener(heartbeatAlarmListener(clientReady))
+browser.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === config.heartbeat.alarmName) checkFocus(true)
+})
 browser.tabs.onActivated.addListener(tabActivatedListener(clientReady))
 browser.tabs.onUpdated.addListener(tabUpdatedListener(clientReady))
 const focus = createFocusMonitor(async () => {
-  const win = await browser.windows.getLastFocused()
+  const win = await lastWindow()
   return win.focused && win.id !== undefined
     ? win.id
     : browser.windows.WINDOW_ID_NONE
@@ -91,7 +93,7 @@ function checkFocus(refreshTab = false) {
 let focusCheck: ReturnType<typeof setTimeout> | undefined
 const reconcileFocus = () => {
   clearTimeout(focusCheck)
-  focusCheck = setTimeout(() => checkFocus(true), 250)
+  focusCheck = setTimeout(() => checkFocus(true), focusSettleMs)
 }
 let focusTimer: ReturnType<typeof setInterval> | undefined
 function monitorWhileEnabled(enabled: boolean) {

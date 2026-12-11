@@ -3,7 +3,11 @@ export const state = { tabs: [], activeTabId: undefined, windowId: 1, focused: t
 const browser = {
   windows: {
     WINDOW_ID_NONE: -1,
-    getLastFocused: async () => ({ id: state.windowId, focused: state.focused }),
+    getLastFocused: async () => {
+      if (state.windowId === undefined) throw new Error('No current window')
+      return { id: state.windowId, focused: state.focused }
+    },
+    getAll: async () => state.windowId === undefined ? [] : [{ id: state.windowId }],
   },
   tabs: {
     get: async (id) => {
@@ -30,9 +34,8 @@ export const state = {
   browserNameUserSelected: false,
 }
 export const getTrackingOptions = async () => ({
-  enabled: state.enabled, onlyWhenFocused: !!state.onlyWhenFocused, lastPause: state.lastPause ?? 0,
+  enabled: state.enabled, lastPause: state.lastPause ?? 0,
 })
-export const getFocusBucketId = async () => 'focus-bucket'
 export const getProfileName = async () => state.profile
 export const getPulse = async key => state[key]
 export const setPulse = async (key, pulse) => { state[key] = pulse }
