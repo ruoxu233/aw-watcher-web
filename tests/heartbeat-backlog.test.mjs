@@ -394,3 +394,14 @@ test('resume after pause or a missed heartbeat starts new intervals', async () =
         assert.equal(client.sent.at(-1).pulsetime, 0)
     }
 })
+
+test('a blur and a new window in one millisecond have distinct AW start times', async () => {
+    const t = Date.parse('2026-01-01T00:00:00Z')
+    mock.timers.enable({ apis: ['Date'], now: t })
+    browser.state.tabs = [makeTab()]
+    browser.state.activeTabId = 1
+    await heartbeat.windowFocusListener(CLIENT)(-1)
+    await heartbeat.windowFocusListener(CLIENT)(1)
+    assert.equal(client.focusSent.at(-1).timestamp.getTime(), t + 1)
+    assert.equal(client.focusSent.at(-2).timestamp.getTime(), t)
+})

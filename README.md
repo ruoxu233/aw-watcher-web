@@ -27,6 +27,8 @@ While tracking is enabled, each browser profile writes a `web.window.focus` buck
 named `aw-watcher-web-focus_<installation UUID>`. Open it in ActivityWatch's
 **Raw Data** view. Focused events contain `focused: true` and the selected URL
 when available. Switching to another application records `focused: false`.
+The extension listens for window changes and checks focus once a second while
+its background worker is running to recover transitions the browser omits.
 Use the desktop AFK watcher to distinguish time at the computer from time away.
 
 To limit the existing `web.tab.current` bucket to foreground browsing too,

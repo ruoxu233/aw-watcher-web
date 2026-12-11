@@ -7,10 +7,12 @@ import {
   tabUpdatedListener,
   windowFocusListener,
 } from './heartbeat'
+import { createFocusMonitor } from './focusMonitor'
 import { getClient, detectHostname, loadApiKey } from './client'
 import { getIsConsentRequired, installAction } from './consent'
 import {
   getConsentStatus,
+  getEnabled,
   getHostname,
   setBaseUrl,
   setConsentStatus,
@@ -73,9 +75,43 @@ browser.alarms.create(config.heartbeat.alarmName, {
 browser.alarms.onAlarm.addListener(heartbeatAlarmListener(clientReady))
 browser.tabs.onActivated.addListener(tabActivatedListener(clientReady))
 browser.tabs.onUpdated.addListener(tabUpdatedListener(clientReady))
-browser.windows.onFocusChanged.addListener(windowFocusListener(clientReady))
+const focus = createFocusMonitor(async () => {
+  const win = await browser.windows.getLastFocused()
+  return win.focused && win.id !== undefined
+    ? win.id
+    : browser.windows.WINDOW_ID_NONE
+}, windowFocusListener(clientReady))
+function checkFocus(refreshTab = false) {
+  void focus
+    .check(refreshTab)
+    .catch((error) => console.debug('Focus check unavailable', error))
+}
+// Wayland may report WINDOW_ID_NONE or the old tab while a new window maps.
+// Keep the immediate event for short visits, then sample the settled browser state.
+let focusCheck: ReturnType<typeof setTimeout> | undefined
+const reconcileFocus = () => {
+  clearTimeout(focusCheck)
+  focusCheck = setTimeout(() => checkFocus(true), 250)
+}
+let focusTimer: ReturnType<typeof setInterval> | undefined
+function monitorWhileEnabled(enabled: boolean) {
+  clearInterval(focusTimer)
+  focus.reset()
+  if (enabled) {
+    focusTimer = setInterval(() => checkFocus(), 1000)
+  }
+}
+void getEnabled().then(monitorWhileEnabled)
+browser.windows.onCreated.addListener(reconcileFocus)
+browser.windows.onFocusChanged.addListener((windowId) => {
+  reconcileFocus()
+  focus.observed(windowId)
+})
 browser.storage.local.onChanged.addListener((changes) => {
-  if (changes.enabled?.newValue === true && changes.enabled.oldValue !== true) {
+  if (!changes.enabled || changes.enabled.oldValue === changes.enabled.newValue)
+    return
+  monitorWhileEnabled(changes.enabled.newValue === true)
+  if (changes.enabled.newValue === true) {
     void sendInitialHeartbeat(clientReady)
   }
 })

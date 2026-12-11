@@ -26,6 +26,7 @@ function loadSource(path, mocks) {
                 assert.ok(name in mocks, `Unexpected dependency: ${name}`)
                 return mocks[name]
             },
+            setInterval: () => 1, clearInterval() {},
             console: { info() {}, debug() {}, error() {}, warn() {} },
         },
     )
@@ -75,7 +76,7 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
             onActivated: noopEvent,
             onUpdated: noopEvent,
         },
-        windows: { onFocusChanged: noopEvent },
+        windows: { onFocusChanged: noopEvent, onCreated: noopEvent },
         alarms: { create() {}, onAlarm: noopEvent },
     }
     const storage = loadSource('storage.ts', {
@@ -87,6 +88,7 @@ async function install({ reason, enabled, consent, requireConsent, managed }) {
             requireConsent,
             heartbeat: { alarmName: 'heartbeat', intervalInSeconds: 60 },
         },
+        './focusMonitor': loadSource('background/focusMonitor.ts', {}),
         './heartbeat': {
             heartbeatAlarmListener() {},
             sendInitialHeartbeat() {},

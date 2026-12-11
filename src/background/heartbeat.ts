@@ -113,7 +113,7 @@ async function writePulse(
   key: PulseKey,
   bucket: string,
   type: string,
-  time: number,
+  observedAt: number,
   data: IEvent['data'] | undefined,
   lastPause: number,
 ) {
@@ -122,9 +122,14 @@ async function writePulse(
     previous &&
     previous.bucket === bucket &&
     previous.lastPause === lastPause &&
-    time >= previous.time &&
-    time - previous.time <= pulseTime * 1000
-  if (continuous && !deepEqual(previous.data, data)) {
+    Math.abs(observedAt - previous.time) <= pulseTime * 1000
+  const changed = previous && !deepEqual(previous.data, data)
+  // Chromium can emit blur and focus in one millisecond. AW orders by start time,
+  // so tied timestamps can make its latest-event query return the older state.
+  const time = continuous
+    ? Math.max(observedAt, previous.time + (changed ? 1 : 0))
+    : observedAt
+  if (continuous && changed) {
     await sendHeartbeat(
       client,
       bucket,
